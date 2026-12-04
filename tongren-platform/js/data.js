@@ -12,8 +12,8 @@ const need = (c, m) => { if (!c) throw new Error(m); };
 
 // 圖片載入失敗時的替代圖（依網址產生固定色彩）
 function ph(s) {
-  let h = 0; for (const c of String(s || '')) h = (h * 31 + c.charCodeAt(0)) % 360;
-  return 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="600" height="800"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="hsl(' + h + ',60%,60%)"/><stop offset="1" stop-color="hsl(' + ((h + 60) % 360) + ',65%,72%)"/></linearGradient></defs><rect width="600" height="800" fill="url(#g)"/></svg>');
+  let h = 0; for (const c of String(s || '')) h = (h * 131 + c.charCodeAt(0) * 17) % 360;
+  return 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="600" height="' + [640, 760, 880, 1000][h % 4] + '"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="hsl(' + h + ',60%,60%)"/><stop offset="1" stop-color="hsl(' + ((h + 60) % 360) + ',65%,72%)"/></linearGradient></defs><rect width="600" height="' + [640, 760, 880, 1000][h % 4] + '" fill="url(#g)"/></svg>');
 }
 
 function seed() {
