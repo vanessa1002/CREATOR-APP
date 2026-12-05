@@ -16,21 +16,19 @@ if (!(cfg && cfg.apiKey)) { /* 未設定 Firebase：沿用模擬登入 */ }
 else {
   try {
     const V = '10.12.2', base = `https://www.gstatic.com/firebasejs/${V}/`;
-    const [{ initializeApp }, { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged }, F, S] = await Promise.all([import(base + 'firebase-app.js'), import(base + 'firebase-auth.js'), import(base + 'firebase-firestore.js'), import(base + 'firebase-storage.js')]);
-    const app = initializeApp(cfg), auth = getAuth(app), fs = F.getFirestore(app), storage = S.getStorage(app), provider = new GoogleAuthProvider(); provider.setCustomParameters({ prompt: 'select_account' });
+    const [{ initializeApp }, { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged }] = await Promise.all([import(base + 'firebase-app.js'), import(base + 'firebase-auth.js')]);
+    const auth = getAuth(initializeApp(cfg)), provider = new GoogleAuthProvider(); provider.setCustomParameters({ prompt: 'select_account' });
     window.Auth = {
       enabled: true,
       async signIn() { try { await signInWithPopup(auth, provider); } catch (e) { throw new Error(FRIENDLY[e.code] || '登入失敗：' + (e.code || e.message)); } },
       async signOut() { await signOut(auth); }
     };
-    // 雲端資料層：Firestore 讀寫、Storage 上傳（邏輯在 cloud.js）
-    const sdk = { collection: F.collection, doc: F.doc, getDoc: F.getDoc, getDocs: F.getDocs, query: F.query, where: F.where, writeBatch: F.writeBatch, ref: S.ref, uploadBytes: S.uploadBytes, getDownloadURL: S.getDownloadURL };
-    window.Api.useCloud(deps => window.Cloud.create({ sdk, fs, storage, ...deps }));
     onAuthStateChanged(auth, async user => {
-      try { await window.Api.cloudSync(user ? { uid: user.uid, name: user.displayName || (user.email || '').split('@')[0], photo: user.photoURL || '' } : null); }
-      catch (e) { window.Api.cloudFailed('無法從雲端載入資料：' + (e.code || e.message || e) + '。請確認已建立 Firestore 並貼上安全規則。'); }
+      const me = await window.Api.me();
+      if (user) await window.Api.signInExternal({ uid: user.uid, name: user.displayName || (user.email || '').split('@')[0], photo: user.photoURL || '' });
+      else if (me && me.ext) await window.Api.signOut(); // 只登出 Google 帳號的工作階段，不影響開發用測試帳號
       emit();
     });
-  } catch (e) { fail('無法載入 Firebase，請檢查網路與設定：' + (e.message || e)); window.Api.cloudFailed('無法載入 Firebase，請檢查網路與設定：' + (e.message || e)); emit(); }
+  } catch (e) { fail('無法載入 Firebase，請檢查網路與設定：' + (e.message || e)); emit(); }
 }
 })();

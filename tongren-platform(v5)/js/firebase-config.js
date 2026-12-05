@@ -18,6 +18,5 @@ window.FIREBASE_CONFIG = {
   appId: "1:123456789:web:abcdef"
 };
 */
-// 設定 Firebase 後即進入「雲端模式」：資料存在 Firestore、圖片存在 Storage、不顯示示範帳號。
-// 想回到純示範（資料只存在瀏覽器）時，把上面的 window.FIREBASE_CONFIG 改回 null。
-window.APP_OPTIONS = {};
+// demoAccounts：已設定 Firebase 時，是否仍顯示開發用的測試帳號（管理員、創作者）。正式上線前請改為 false。
+window.APP_OPTIONS = { demoAccounts: true };

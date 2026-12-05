@@ -279,9 +279,9 @@ async function feed() {
 }
 
 function login() {
-  const fb = !!window.FIREBASE_CONFIG?.apiKey, demo = !fb;
+  const fb = !!window.FIREBASE_CONFIG?.apiKey, demo = !fb || window.APP_OPTIONS?.demoAccounts !== false;
   const demos = `<div class="stack">${A.demoAccounts().map(([i, n]) => `<button data-act="in" data-id="${i}">${esc(n)}</button>`).join('')}</div>`;
-  view(`<section class="panel narrow"><h1>登入</h1>${fb ? `<p class="mut">使用 Google 帳號登入，第一次登入會建立一般會員，接著完成 18+ 聲明。</p>${location.protocol === 'file:' ? '<div class="warn">Google 登入無法在「直接開啟檔案」的網址使用，請透過 GitHub Pages 或本機伺服器（例如 python3 -m http.server）開啟。</div>' : ''}<button class="pri gbtn" data-act="glogin">使用 Google 登入</button>` : '<p class="mut">示範版以模擬的 Google 登入代替，請選擇測試帳號。</p>'}${demo ? demos : ''}</section>`);
+  view(`<section class="panel narrow"><h1>登入</h1>${fb ? `<p class="mut">使用 Google 帳號登入，第一次登入會建立一般會員，接著完成 18+ 聲明。</p>${location.protocol === 'file:' ? '<div class="warn">Google 登入無法在「直接開啟檔案」的網址使用，請透過 GitHub Pages 或本機伺服器（例如 python3 -m http.server）開啟。</div>' : ''}<button class="pri gbtn" data-act="glogin">使用 Google 登入</button>${demo ? '<hr><p class="mut">開發用測試帳號</p>' : ''}` : '<p class="mut">示範版以模擬的 Google 登入代替，請選擇測試帳號。</p>'}${demo ? demos : ''}</section>`);
 }
 
 function gate() {
@@ -328,13 +328,6 @@ async function admin() {
 
 /* ---------- 路由 ---------- */
 async function route() {
-  if (A.mode === 'cloud') {
-    document.querySelectorAll('[data-act=reset]').forEach(b => { b.hidden = true; });
-    if (!A.isReady()) view('<p class="empty">載入中…</p>');
-    await A.ready;
-    if (A.cloudError()) { me = null; nav(); return view(`<section class="panel narrow"><h1>無法連線到雲端</h1><p>${esc(A.cloudError())}</p><button class="pri" data-act="reload">重新整理</button></section>`); }
-    try { await A.refresh(); } catch (e) { /* 更新失敗時沿用目前資料 */ }
-  }
   me = await A.me(); nav();
   const h = location.hash || '#/', m = p => { const r = h.match(p); return r ? decodeURIComponent(r[1]) : null; };
   try {
@@ -384,7 +377,6 @@ const act = {
   cdel: async b => { if (!confirm('確定刪除這則留言？')) return; await A.deleteComment(b.dataset.id); toast('已刪除留言'); await refreshComments(curWork); },
   crpt: b => { const f = b.closest('.cb').querySelector('form[data-form=creport]'); if (f) f.hidden = !f.hidden; },
   reroll: () => route(),
-  reload: () => location.reload(),
   pick: () => $('#fi').click(),
   spick: () => $('#sfi').click(),
   sclr: () => { sc.cover = ''; sc.thumb = ''; spreview(); },

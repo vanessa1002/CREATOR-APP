@@ -49,16 +49,9 @@ function seed() {
     reactions: [{ workId: 'w1', userId: 'u2', type: 'like' }, { workId: 'w1', userId: 'u3', type: 'like' }, { workId: 'w1', userId: 'u3', type: 'wow' }, { workId: 'w2', userId: 'u3', type: 'moved' }]
   };
 }
-// 雲端模式：js/firebase-config.js 有設定 Firebase 時，資料來自 Firestore（不使用示範資料）
-const CLOUD = !!(g.FIREBASE_CONFIG && g.FIREBASE_CONFIG.apiKey);
-const emptyDb = () => ({ users: {}, circles: [], works: [], series: [], chapters: [], comments: [], reactions: [], follows: [], invites: [], reports: [], highlights: [] });
-let cloud = null, cloudError = '', cloudReady = !CLOUD, readyRes = null, lastRefresh = 0;
-const ready = CLOUD ? new Promise(r => { readyRes = r; }) : Promise.resolve();
-let db = CLOUD ? emptyDb() : (JSON.parse(store.getItem(KEY) || 'null') || seed()), sess = CLOUD ? null : store.getItem(SK);
+let db = JSON.parse(store.getItem(KEY) || 'null') || seed(), sess = store.getItem(SK);
 db.comments ||= []; db.reactions ||= []; db.series ||= []; db.chapters ||= []; db.highlights ||= []; // 相容舊版資料
-const saveLocal = () => { try { store.setItem(KEY, JSON.stringify(db)); } catch (e) { throw new Error('瀏覽器儲存空間不足，請減少圖片數量或改用較小的圖片'); } };
-// 本機模式：同步寫入瀏覽器；雲端模式：回傳 Promise，把變動批次寫回 Firestore
-const save = () => CLOUD ? (cloud ? cloud.flush() : Promise.reject(new Error(cloudError || '尚未連線到雲端，請重新整理頁面'))) : saveLocal();
+const save = () => { try { store.setItem(KEY, JSON.stringify(db)); } catch (e) { throw new Error('瀏覽器儲存空間不足，請減少圖片數量或改用較小的圖片'); } };
 const cur = () => { const u = db.users[sess]; need(u, '請先登入'); need(!u.banned, '帳號已被停權'); return u; };
 const pubCh = sid => db.chapters.filter(c => c.seriesId === sid && c.status === 'published').sort((a, b) => a.order - b.order);
 const sInfo = s => { const ch = pubCh(s.id); return { ...s, kind: 'series', chapterCount: ch.length, latest: ch[ch.length - 1] ? lite(ch[ch.length - 1]) : null, thumb: s.cover || (s.type === 'comic' && ch[0] && ch[0].imageUrls[0]) || '', cardThumb: s.coverThumb || s.cover || (s.type === 'comic' && ch[0] && ch[0].imageUrls[0]) || '' }; };
@@ -67,44 +60,25 @@ const cleanTags = (d, need_) => { const tags = [...new Set((d.tags || []).map(s 
 const adm = () => { const u = cur(); need(u.role === 'admin', '僅平台管理員可執行'); return u; };
 
 const Api = {
-  mode: CLOUD ? 'cloud' : 'local', ready, isReady: () => cloudReady, cloudError: () => cloudError,
-  // 由 auth.js 呼叫：把 Firestore／Storage 的 SDK 交給 Cloud.create，並提供讀寫 db 與登入者的方法
-  useCloud(make) { cloud = make({ getDb: () => db, setDb: v => { db = v; }, getSess: () => sess }); },
-  cloudFailed(msg) { cloudError = msg; cloudReady = true; if (readyRes) readyRes(); },
-  // Firebase 登入狀態確定或改變時呼叫：載入該身分看得到的資料；第一次登入自動建立一般會員
-  async cloudSync(user) {
-    need(cloud, '尚未連線到雲端');
-    sess = user ? user.uid : null; // 先定身分，載入時才知道要讀哪些資料
-    await cloud.reload(); lastRefresh = now();
-    if (user) {
-      if (!db.users[user.uid]) { db.users[user.uid] = { id: user.uid, name: (user.name || '').trim().slice(0, 30) || '新使用者', bio: '', role: 'member', links: [], ageConfirmedAt: null, banned: false, createdAt: now(), ext: true };
-        if (cloud.isAdmin(user.uid)) db.users[user.uid].role = 'admin'; // 管理員身分來自 admins/{uid}
-        await save();
-      }
-    } else sess = null;
-    cloudError = ''; cloudReady = true; if (readyRes) readyRes();
-  },
-  async refresh(force) { if (!CLOUD || !cloud) return; if (!force && now() - lastRefresh < 20000) return; lastRefresh = now(); await cloud.reload(true); },
   ph,
   reactionTypes: REACTIONS,
   limits: { maxChapterImages: MAXCH, maxChapterChars: MAXTEXT },
   highlightColors: HLC,
   demoAccounts: () => [['u_admin', '管理員小雅（平台管理員）'], ['u1', '月影繪師（受邀創作者）'], ['u3', '讀者小明（一般會員）'], ['u_new', '新使用者（首次登入）']],
   async signIn(id) {
-    need(!CLOUD, '雲端模式請使用 Google 登入');
     if (id === 'u_new' && !db.users.u_new) db.users.u_new = { id: 'u_new', name: '新使用者', bio: '', role: 'member', links: [], ageConfirmedAt: null, banned: false, createdAt: now() };
-    need(db.users[id], '帳號不存在'); sess = id; store.setItem(SK, id); await save(); return db.users[id];
+    need(db.users[id], '帳號不存在'); sess = id; store.setItem(SK, id); save(); return db.users[id];
   },
   // Google 登入（Firebase Authentication）成功後呼叫：以 Firebase uid 當作使用者 id，第一次登入自動建立一般會員
   async signInExternal(p) {
     need(p && p.uid, '登入資料不完整');
     if (!db.users[p.uid]) db.users[p.uid] = { id: p.uid, name: (p.name || '').trim().slice(0, 30) || '新使用者', bio: '', role: 'member', links: [], ageConfirmedAt: null, banned: false, createdAt: now(), ext: true };
-    sess = p.uid; if (!CLOUD) store.setItem(SK, p.uid); await save(); return db.users[p.uid];
+    sess = p.uid; store.setItem(SK, p.uid); save(); return db.users[p.uid];
   },
   async signOut() { sess = null; store.removeItem(SK); },
   async me() { return sess ? db.users[sess] || null : null; },
   async getUser(id) { return db.users[id] || null; },
-  async confirmAge() { const u = db.users[sess]; need(u, '請先登入'); u.ageConfirmedAt = now(); await save(); },
+  async confirmAge() { const u = db.users[sess]; need(u, '請先登入'); u.ageConfirmedAt = now(); save(); },
   async updateProfile(d) {
     const u = cur(); const name = (d.name || '').trim(); need(name, '請輸入顯示名稱');
     const patch = { name, bio: (d.bio || '').trim(), links: (d.links || []).map(s => s.trim()).filter(s => /^https?:\/\//i.test(s)) };
@@ -114,20 +88,19 @@ const Api = {
       need(['', 'open', 'paused'].includes(st), '委託狀態無效'); need([...note].length <= 300, '委託說明請在 300 字內'); need([...price].length <= 100, '價目請在 100 字內'); need([...contact].length <= 200, '聯絡方式請在 200 字內');
       patch.commission = st ? { status: st, note, price, contact } : null;
     }
-    Object.assign(u, patch); await save(); return u;
+    Object.assign(u, patch); save(); return u;
   },
   async redeemInvite(code) {
     const u = cur(); need(u.role === 'member', '你已具備發文資格');
-    if (CLOUD && cloud) await cloud.fetchInvite(String(code).trim(), db);
     const iv = db.invites.find(x => x.code === String(code).trim());
     need(iv && !iv.usedBy && !iv.revoked && (!iv.expiresAt || iv.expiresAt > now()), '邀請碼無效、已使用或已過期');
-    iv.usedBy = u.id; iv.usedAt = now(); u.role = 'creator'; if (CLOUD) u.inviteCode = iv.code; await save(); return u;
+    iv.usedBy = u.id; iv.usedAt = now(); u.role = 'creator'; save(); return u;
   },
-  async createInvite() { adm(); const code = 'INV-' + Math.random().toString(36).slice(2, 8).toUpperCase(); db.invites.push({ code, createdAt: now(), expiresAt: now() + 30 * day, usedBy: null, revoked: false }); await save(); return code; },
+  async createInvite() { adm(); const code = 'INV-' + Math.random().toString(36).slice(2, 8).toUpperCase(); db.invites.push({ code, createdAt: now(), expiresAt: now() + 30 * day, usedBy: null, revoked: false }); save(); return code; },
   async listInvites() { adm(); return db.invites.slice().reverse(); },
-  async revokeInvite(code) { adm(); const i = db.invites.find(x => x.code === code); need(i && !i.usedBy, '無法撤銷'); i.revoked = true; await save(); },
+  async revokeInvite(code) { adm(); const i = db.invites.find(x => x.code === code); need(i && !i.usedBy, '無法撤銷'); i.revoked = true; save(); },
   async listCircles() { return db.circles.slice(); },
-  async addCircle(name) { adm(); name = (name || '').trim(); need(name, '請輸入名稱'); need(!db.circles.includes(name), '作品圈已存在'); db.circles.push(name); await save(); },
+  async addCircle(name) { adm(); name = (name || '').trim(); need(name, '請輸入名稱'); need(!db.circles.includes(name), '作品圈已存在'); db.circles.push(name); save(); },
   async listWorks(f = {}) {
     let r = db.works.filter(w => w.status === (f.status || 'active'));
     if (f.status === 'draft') { const me_ = cur(); r = r.filter(w => w.authorId === me_.id); }
@@ -153,9 +126,7 @@ const Api = {
         return out;
       };
       // 一次產生兩份：大圖（詳情頁、閱讀）與縮圖（作品牆卡片）。串接 Firebase Storage 後，兩份各上傳一次並回傳下載網址即可。
-      const full = make(1280, 0.82, 420000, 0.42), thumb = make(480, 0.72, 60000, 0.42);
-      if (CLOUD) { need(cloud, cloudError || '尚未連線到雲端'); return await cloud.upload(cur().id, full, thumb); }
-      return { url: full, thumb };
+      return { url: make(1280, 0.82, 420000, 0.42), thumb: make(480, 0.72, 60000, 0.42) };
     } finally { URL.revokeObjectURL(url); }
   },
   async saveWork(d, opt = {}) {
@@ -177,16 +148,16 @@ const Api = {
     if (!draft && (!old || old.status === 'draft')) w.createdAt = now();
     w.status = draft ? 'draft' : 'active';
     if (!old) db.works.push(w);
-    try { await save(); } catch (e) { if (old) Object.assign(old, snap); else db.works.pop(); throw e; }
+    try { save(); } catch (e) { if (old) Object.assign(old, snap); else db.works.pop(); throw e; }
     return w;
   },
-  async deleteWork(id) { const u = cur(), i = db.works.findIndex(w => w.id === id); need(i >= 0 && (db.works[i].authorId === u.id || u.role === 'admin'), '無法刪除'); db.works.splice(i, 1); db.comments = db.comments.filter(c => c.workId !== id); db.reactions = db.reactions.filter(r => r.workId !== id); await save(); },
-  async restoreWork(id) { adm(); const w = db.works.find(x => x.id === id); need(w, '作品不存在'); w.status = 'active'; delete w.removedReason; await save(); },
+  async deleteWork(id) { const u = cur(), i = db.works.findIndex(w => w.id === id); need(i >= 0 && (db.works[i].authorId === u.id || u.role === 'admin'), '無法刪除'); db.works.splice(i, 1); db.comments = db.comments.filter(c => c.workId !== id); db.reactions = db.reactions.filter(r => r.workId !== id); save(); },
+  async restoreWork(id) { adm(); const w = db.works.find(x => x.id === id); need(w, '作品不存在'); w.status = 'active'; delete w.removedReason; save(); },
   async isFollowing(a) { return !!sess && db.follows.some(x => x.f === sess && x.a === a); },
   async toggleFollow(a) {
     const u = cur(); need(a !== u.id, '不能追蹤自己'); need(db.users[a], '作者不存在');
     const i = db.follows.findIndex(x => x.f === u.id && x.a === a);
-    if (i >= 0) db.follows.splice(i, 1); else db.follows.push({ f: u.id, a }); await save(); return i < 0;
+    if (i >= 0) db.follows.splice(i, 1); else db.follows.push({ f: u.id, a }); save(); return i < 0;
   },
   // 留言與表情（FR-21、FR-22）
   async listComments(workId) { return db.comments.filter(c => c.workId === workId).sort((a, b) => b.createdAt - a.createdAt); },
@@ -195,10 +166,10 @@ const Api = {
     const w = db.works.find(x => x.id === workId); need(w && w.status === 'active', '作品不存在或已下架');
     text = String(text || '').trim(); need(text, '請輸入留言內容'); need([...text].length <= 200, '留言不可超過 200 字');
     const c = { id: rid('c_'), workId, userId: u.id, text, createdAt: now() }; db.comments.push(c);
-    try { await save(); } catch (e) { db.comments.pop(); throw e; }
+    try { save(); } catch (e) { db.comments.pop(); throw e; }
     return c;
   },
-  async deleteComment(id) { const u = cur(), i = db.comments.findIndex(c => c.id === id); need(i >= 0 && (db.comments[i].userId === u.id || u.role === 'admin'), '無法刪除這則留言'); db.comments.splice(i, 1); await save(); },
+  async deleteComment(id) { const u = cur(), i = db.comments.findIndex(c => c.id === id); need(i >= 0 && (db.comments[i].userId === u.id || u.role === 'admin'), '無法刪除這則留言'); db.comments.splice(i, 1); save(); },
   async getComment(id) { adm(); return db.comments.find(c => c.id === id) || null; },
   async getReactions(workId) {
     const rs = db.reactions.filter(r => r.workId === workId), counts = {}; REACTIONS.forEach(([k]) => { counts[k] = rs.filter(r => r.type === k).length; });
@@ -209,7 +180,7 @@ const Api = {
     const w = db.works.find(x => x.id === workId); need(w && w.status === 'active', '作品不存在或已下架');
     const i = db.reactions.findIndex(r => r.workId === workId && r.userId === u.id && r.type === type);
     if (i >= 0) db.reactions.splice(i, 1); else db.reactions.push({ workId, userId: u.id, type });
-    await save(); return i < 0;
+    save(); return i < 0;
   },
   async getStats(ids) { const o = {}; ids.forEach(id => { o[id] = { reactions: db.reactions.filter(r => r.workId === id).length, comments: db.comments.filter(c => c.workId === id).length }; }); return o; },
   // ===== 分章連載（FR-11～13、FR-20）=====
@@ -254,15 +225,15 @@ const Api = {
     const tags = cleanTags(d, need), s = old || { id: rid('s_'), authorId: u.id, type, createdAt: now(), updatedAt: now() }, snap = old ? { ...old } : null;
     Object.assign(s, { title, description: (d.description || '').trim(), cover, coverThumb, status: d.status, circleTag: d.circleTag, tags, rating: d.rating });
     if (!old) db.series.push(s);
-    try { await save(); } catch (e) { if (old) Object.assign(old, snap); else db.series.pop(); throw e; }
+    try { save(); } catch (e) { if (old) Object.assign(old, snap); else db.series.pop(); throw e; }
     return sInfo(s);
   },
   async deleteSeries(id) {
     const u = cur(), i = db.series.findIndex(s => s.id === id); need(i >= 0 && (db.series[i].authorId === u.id || u.role === 'admin'), '無法刪除這個連載');
     const cids = db.chapters.filter(c => c.seriesId === id).map(c => c.id);
-    db.series.splice(i, 1); db.chapters = db.chapters.filter(c => c.seriesId !== id); db.highlights = db.highlights.filter(h => !cids.includes(h.chapterId)); await save();
+    db.series.splice(i, 1); db.chapters = db.chapters.filter(c => c.seriesId !== id); db.highlights = db.highlights.filter(h => !cids.includes(h.chapterId)); save();
   },
-  async restoreSeries(id) { adm(); const s = db.series.find(x => x.id === id); need(s, '連載不存在'); s.removed = false; delete s.removedReason; await save(); },
+  async restoreSeries(id) { adm(); const s = db.series.find(x => x.id === id); need(s, '連載不存在'); s.removed = false; delete s.removedReason; save(); },
   async listChapters(seriesId) {
     const s = db.series.find(x => x.id === seriesId); if (!s) return [];
     const own = sess && sess === s.authorId;
@@ -301,13 +272,13 @@ const Api = {
     Object.assign(c, { title, imageUrls, text });
     if (!draft && c.status !== 'published') { c.order = Math.max(0, ...pubCh(sid).map(x => x.order)) + 1; c.status = 'published'; c.publishedAt = now(); s.updatedAt = now(); }
     if (!old) db.chapters.push(c);
-    try { await save(); } catch (e) { if (old) Object.assign(old, snap); else db.chapters.pop(); db.highlights = hl; throw e; }
+    try { save(); } catch (e) { if (old) Object.assign(old, snap); else db.chapters.pop(); db.highlights = hl; throw e; }
     return lite(c);
   },
   async deleteChapter(id) {
     const u = cur(), i = db.chapters.findIndex(c => c.id === id), s = i >= 0 && db.series.find(x => x.id === db.chapters[i].seriesId);
     need(s && (s.authorId === u.id || u.role === 'admin'), '無法刪除這個章節');
-    db.chapters.splice(i, 1); db.highlights = db.highlights.filter(h => h.chapterId !== id); await save();
+    db.chapters.splice(i, 1); db.highlights = db.highlights.filter(h => h.chapterId !== id); save();
   },
   // 螢光筆：只有讀者本人看得到
   async listHighlights(chapterId) { return sess ? db.highlights.filter(h => h.chapterId === chapterId && h.userId === sess).sort((a, b) => a.createdAt - b.createdAt) : []; },
@@ -317,14 +288,14 @@ const Api = {
     start = parseInt(start, 10); end = parseInt(end, 10);
     need(start >= 0 && end > start && end <= c.text.length, '標示範圍無效'); need(end - start <= 2000, '一次最多標示 2000 字');
     need(db.highlights.filter(h => h.userId === u.id && h.chapterId === chapterId).length < 200, '這一章的標示已達 200 筆上限');
-    const h = { id: rid('h_'), userId: u.id, chapterId, start, end, color, createdAt: now() }; db.highlights.push(h); await save(); return h;
+    const h = { id: rid('h_'), userId: u.id, chapterId, start, end, color, createdAt: now() }; db.highlights.push(h); save(); return h;
   },
-  async removeHighlight(id) { const u = cur(), i = db.highlights.findIndex(h => h.id === id); need(i >= 0 && db.highlights[i].userId === u.id, '找不到這筆標示'); db.highlights.splice(i, 1); await save(); },
-  async clearHighlights(chapterId, start, end) { const u = cur(), n = db.highlights.length; db.highlights = db.highlights.filter(h => !(h.userId === u.id && h.chapterId === chapterId && h.start < end && h.end > start)); await save(); return n - db.highlights.length; },
+  async removeHighlight(id) { const u = cur(), i = db.highlights.findIndex(h => h.id === id); need(i >= 0 && db.highlights[i].userId === u.id, '找不到這筆標示'); db.highlights.splice(i, 1); save(); },
+  async clearHighlights(chapterId, start, end) { const u = cur(), n = db.highlights.length; db.highlights = db.highlights.filter(h => !(h.userId === u.id && h.chapterId === chapterId && h.start < end && h.end > start)); save(); return n - db.highlights.length; },
   async report(targetId, reason, note, targetType = 'work') {
     const u = cur(); need(['work', 'comment', 'series'].includes(targetType), '檢舉對象無效');
     need(targetType === 'work' ? db.works.some(w => w.id === targetId) : targetType === 'series' ? db.series.some(x => x.id === targetId && !x.removed) : db.comments.some(c => c.id === targetId), '檢舉對象不存在');
-    db.reports.push({ id: rid('r_'), targetType, targetId, reporterId: u.id, reason, note: (note || '').trim(), status: 'pending', createdAt: now() }); await save();
+    db.reports.push({ id: rid('r_'), targetType, targetId, reporterId: u.id, reason, note: (note || '').trim(), status: 'pending', createdAt: now() }); save();
   },
   async listReports() { adm(); return db.reports.slice().reverse(); },
   async resolveReport(rid_, action, extra) {
@@ -347,9 +318,9 @@ const Api = {
       else if (action === 'ban') { need(w, '作品不存在'); db.users[w.authorId].banned = true; }
       else need(action === 'dismiss', '未知的處理方式');
     }
-    Object.assign(r, { status: 'handled', handledBy: a.id, handledAt: now(), resolution: action }); await save();
+    Object.assign(r, { status: 'handled', handledBy: a.id, handledAt: now(), resolution: action }); save();
   },
-  async reset() { need(!CLOUD, '雲端模式不提供重設示範資料'); db = seed(); sess = null; store.removeItem(SK); await save(); }
+  async reset() { db = seed(); sess = null; store.removeItem(SK); save(); }
 };
 if (typeof module !== 'undefined') module.exports = Api; else g.Api = Api;
 })(typeof window !== 'undefined' ? window : globalThis);
